@@ -58,7 +58,7 @@ export default defineCachedEventHandler(async (event) => {
     // --- Événements à venir : ceux qui ne sont pas termines ---
     // Un evenement reste "a venir" tant que sa date de fin n'est pas passee ;
     // s'il n'a pas de date de fin, on se fie a sa date de debut.
-    const pEvenements = (() => {
+    const evenementsAVenir = () => {
       const p = new URLSearchParams()
       p.append('filters[$or][0][dateFin][$gte]',   aujourdhui)
       p.append('filters[$or][1][dateDebut][$gte]', aujourdhui)
@@ -66,7 +66,20 @@ export default defineCachedEventHandler(async (event) => {
       p.append('pagination[pageSize]', String(nbEvenements))
       p.append('populate', 'image')
       return appel(`/api/evenements?${p}`)
-    })()
+    }
+
+    // Repli : les evenements les plus recents, du plus recent au plus ancien.
+    // Sert quand l'agenda ne contient rien a venir, pour ne pas laisser une
+    // section vide sur l'ecran d'accueil.
+    const evenementsPasses = () => {
+      const p = new URLSearchParams()
+      p.append('sort[0]', 'dateDebut:desc')
+      p.append('pagination[pageSize]', String(nbEvenements))
+      p.append('populate', 'image')
+      return appel(`/api/evenements?${p}`)
+    }
+
+    const pEvenements = evenementsAVenir()
 
     // --- Flash infos actives ---
     const pFlash = (() => {
@@ -77,7 +90,16 @@ export default defineCachedEventHandler(async (event) => {
       return appel(`/api/flash-infos?${p}`)
     })()
 
-    const [rActualites, rEvenements, rFlash] = await Promise.all([pActualites, pEvenements, pFlash])
+    const [rActualites, rEvenementsAVenir, rFlash] = await Promise.all([pActualites, pEvenements, pFlash])
+
+    // Aucun evenement a venir : on retombe sur les plus recents, en le signalant
+    // a l'application par le drapeau `evenementsPasses`.
+    let rEvenements = rEvenementsAVenir
+    let sontPasses  = false
+    if (!(rEvenementsAVenir?.data ?? []).length) {
+      rEvenements = await evenementsPasses()
+      sontPasses  = true
+    }
 
     const actualites = (rActualites?.data ?? []).map((item: any) => {
       const a = transformActualite(item, config.strapiUrl)
@@ -106,6 +128,7 @@ export default defineCachedEventHandler(async (event) => {
         heure:     e.heure,
         image:     imageMobile(e.image),
         imageHD:   e.image,
+        passe:     sontPasses,
       }
     })
 
@@ -123,6 +146,9 @@ export default defineCachedEventHandler(async (event) => {
     return memoriser(`api/mobile/accueil:${event.path}`, {
       actualites,
       evenements,
+      // true quand l'agenda ne contient rien a venir et que la liste ci-dessus
+      // est un repli sur les evenements recents.
+      evenementsPasses: sontPasses && evenements.length > 0,
       flashInfos,
       genereLe: new Date().toISOString(),
     })
